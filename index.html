@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prompt-redactor — scrub secrets before pasting into an LLM</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23212529'/%3E%3Crect x='12' y='15' width='40' height='6' rx='3' fill='%23868e96'/%3E%3Crect x='12' y='28' width='26' height='9' rx='4.5' fill='%23ffd43b'/%3E%3Crect x='12' y='44' width='40' height='6' rx='3' fill='%23868e96'/%3E%3C/svg%3E">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; background: #f4f5f7; color: #1c1e21; }
+  .wrap { max-width: 1140px; margin: 0 auto; padding: 20px 20px 60px; }
+  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 10px 0 4px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -.02em; }
+  h1 .mark { color: #c2255c; }
+  .tag { color: #5c6166; font-size: 14px; }
+  .privacy { margin-left: auto; font-size: 12.5px; background: #e7f5e9; color: #1b7a34; border: 1px solid #bfe6c7; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+  .langswitch { display: inline-flex; border: 1px solid #d3d6da; border-radius: 8px; overflow: hidden; }
+  .langswitch button { border: 0; background: #fff; padding: 5px 12px; font-size: 12.5px; cursor: pointer; color: #333; }
+  .langswitch button + button { border-left: 1px solid #d3d6da; }
+  .langswitch button.active { background: #212529; color: #fff; }
+  .tabs { display: flex; gap: 6px; margin: 18px 0 14px; }
+  .tabs button { border: 1px solid #d3d6da; background: #fff; padding: 7px 16px; border-radius: 8px; font-size: 14px; cursor: pointer; color: #333; }
+  .tabs button.active { background: #212529; color: #fff; border-color: #212529; }
+  details.settings { background: #fff; border: 1px solid #e3e5e8; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; }
+  details.settings summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+  .cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px 18px; margin: 12px 0 4px; }
+  .cats label { display: flex; gap: 8px; font-size: 13.5px; align-items: baseline; cursor: pointer; }
+  .cats input { margin-top: 2px; }
+  .cats .hint { color: #868e96; font-size: 12px; display: block; }
+  .custom-row { margin-top: 12px; }
+  .custom-row label { font-size: 13px; font-weight: 600; display: block; margin-bottom: 4px; }
+  .custom-row label .hint { font-weight: 400; color: #868e96; }
+  .custom-row textarea { min-height: 52px; font-size: 12.5px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: #fff; border: 1px solid #e3e5e8; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: #868e96; margin: 2px 0 10px; }
+  textarea { width: 100%; min-height: 300px; border: 1px solid #d3d6da; border-radius: 8px; padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; resize: vertical; }
+  textarea:focus { outline: 2px solid #74c0fc; outline-offset: -1px; }
+  #output, #restore-output { flex: 1; min-height: 300px; max-height: 70vh; overflow: auto; border: 1px solid #e9ecef; background: #fbfbfd; border-radius: 8px; padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+  .empty-hint { color: #adb5bd; }
+  mark.chip { background: #212529; color: #ffd43b; padding: 0 5px; border-radius: 5px; font-weight: 600; cursor: help; }
+  .btnrow { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+  button.act { border: 1px solid #d3d6da; background: #fff; padding: 7px 14px; border-radius: 8px; font-size: 13.5px; cursor: pointer; }
+  button.act:hover { background: #f1f3f5; }
+  button.primary { background: #c2255c; border-color: #c2255c; color: #fff; }
+  button.primary:hover { background: #a61e4d; }
+  #stats { font-size: 13px; color: #495057; margin: 14px 2px 8px; min-height: 18px; }
+  #detections { display: flex; flex-direction: column; gap: 4px; }
+  .det { display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid #e3e5e8; border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+  .det.excluded { opacity: .55; }
+  .det input { flex: none; }
+  .det code.ph { background: #212529; color: #ffd43b; padding: 1px 6px; border-radius: 5px; font-size: 12px; white-space: nowrap; }
+  .det .kind { color: #495057; min-width: 160px; }
+  .det .val { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: #868e96; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .det .val:hover { color: #212529; }
+  .note { font-size: 12.5px; color: #868e96; margin-top: 12px; }
+  footer { margin-top: 30px; font-size: 12.5px; color: #868e96; line-height: 1.6; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>prompt<span class="mark">-redactor</span></h1>
+    <span class="tag" data-i18n="tagline">Paste a prompt, scrub the secrets, send it to any LLM — then rehydrate the reply.</span>
+    <span class="privacy" data-i18n="privacy">100% local · no network · no tracking</span>
+    <span class="langswitch"><button type="button" id="lang-en">EN</button><button type="button" id="lang-zh">中文</button></span>
+  </header>
+
+  <div class="tabs">
+    <button id="tab-sanitize" class="active" data-i18n="tabSanitize">Sanitize</button>
+    <button id="tab-restore" data-i18n="tabRestore">Restore a reply</button>
+  </div>
+
+  <section id="panel-sanitize">
+    <details class="settings" open>
+      <summary data-i18n="settings">Detection settings</summary>
+      <div class="cats" id="cats"></div>
+      <div class="custom-row">
+        <label for="custom"><span data-i18n="customLabel">Custom strings to redact</span> <span class="hint" data-i18n="customHint">(one per line, exact match, min 3 chars — e.g. internal project names, hostnames)</span></label>
+        <textarea id="custom" spellcheck="false" data-i18n-ph="customPh"></textarea>
+      </div>
+    </details>
+
+    <div class="grid">
+      <div class="card">
+        <h2 data-i18n="yourPrompt">Your prompt</h2>
+        <textarea id="input" spellcheck="false" data-i18n-ph="inputPh"></textarea>
+        <div class="btnrow">
+          <button class="act" id="btn-sample" data-i18n="loadSample">Load sample</button>
+          <button class="act" id="btn-clear" data-i18n="clear">Clear</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2 data-i18n="sanitized">Sanitized — safe to paste</h2>
+        <div id="output"></div>
+        <div class="btnrow">
+          <button class="act primary" id="btn-copy" data-i18n="copySan">Copy sanitized text</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="stats"></div>
+    <div id="detections"></div>
+    <div class="note" data-i18n="noteSan">Uncheck an item to keep it in the output. Click a masked value to reveal it. Everything runs locally in your browser — the placeholder mapping is kept only in this tab's memory.</div>
+  </section>
+
+  <section id="panel-restore" style="display:none">
+    <div class="grid">
+      <div class="card">
+        <h2 data-i18n="llmReply">LLM reply</h2>
+        <textarea id="restore-input" spellcheck="false" data-i18n-ph="restorePh"></textarea>
+      </div>
+      <div class="card">
+        <h2 data-i18n="restored">Restored — your secrets back in place</h2>
+        <div id="restore-output"></div>
+        <div class="btnrow">
+          <button class="act primary" id="btn-copy-restore" data-i18n="copyRestored">Copy restored text</button>
+        </div>
+      </div>
+    </div>
+    <div class="note" id="restore-note"></div>
+  </section>
+
+  <footer>
+    <span data-i18n="footerLine1">Single-file tool — view source to audit. Inspired by simonw's tools.</span><br>
+    <span data-i18n="footerLine2">Detection is heuristic and favors over-redaction; review the output before trusting it with truly sensitive material.</span>
+  </footer>
+</div>
+
+<script id="redactor-core">
+const RedactorCore = (() => {
+  'use strict';
+
+  // Categories and their defaults. Everything defaults to ON except phone
+  // (noisy). The UI mirrors this map for its settings checkboxes.
+  const CATEGORY_DEFAULTS = {
+    tokens: true, kv: true, urlcreds: true, pem: true,
+    email: true, card: true, ip: true, entropy: true, phone: false
+  };
+
+  function shannon(s) {
+    const f = new Map();
+    for (const c of s) f.set(c, (f.get(c) || 0) + 1);
+    let e = 0;
+    for (const n of f.values()) { const p = n / s.length; e -= p * Math.log2(p); }
+    return e;
+  }
+
+  function luhn(digits) {
+    let sum = 0, alt = false;
+    for (let i = digits.length - 1; i >= 0; i--) {
+      let n = digits.charCodeAt(i) - 48;
+      if (alt) { n *= 2; if (n > 9) n -= 9; }
+      sum += n; alt = !alt;
+    }
+    return sum % 10 === 0;
+  }
+
+  // ---- known token formats -------------------------------------------------
+  const TOKEN_PATTERNS = [
+    { kind: 'ANTHROPIC_KEY',     re: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g },
+    { kind: 'OPENAI_KEY',        re: /\bsk-(?:proj-|svcacct-)?(?!ant-)[A-Za-z0-9_-]{20,}\b/g },
+    { kind: 'GITHUB_TOKEN',      re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g },
+    { kind: 'GITHUB_TOKEN',      re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
+    { kind: 'GITLAB_TOKEN',      re: /\bglpat-[A-Za-z0-9_-]{20,}\b/g },
+    { kind: 'HUGGINGFACE_TOKEN', re: /\bhf_[A-Za-z0-9]{30,}\b/g },
+    { kind: 'AWS_ACCESS_KEY',    re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
+    { kind: 'GOOGLE_API_KEY',    re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
+    { kind: 'SLACK_TOKEN',       re: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g },
+    { kind: 'STRIPE_KEY',        re: /\b[srp]k_(?:live|test)_[0-9A-Za-z]{16,}\b/g },
+    { kind: 'SENDGRID_KEY',      re: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b/g },
+    { kind: 'NPM_TOKEN',         re: /\bnpm_[A-Za-z0-9]{36}\b/g },
+    { kind: 'PYPI_TOKEN',        re: /\bpypi-[A-Za-z0-9_-]{50,}\b/g },
+    { kind: 'TWILIO_KEY',        re: /\bSK[0-9a-fA-F]{32}\b/g },
+    { kind: 'TELEGRAM_TOKEN',    re: /\b\d{8,10}:[A-Za-z0-9_-]{35}\b/g },
+    { kind: 'JWT',               re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{3,}\b/g },
+    { kind: 'BEARER_TOKEN',      re: /\b(Bearer\s+)([A-Za-z0-9._~+/=-]{10,})/gi, group: 2 },
+  ];
+
+  const PEM_RE     = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+  const URLCRED_RE = /\b([a-z][a-z0-9+.-]{1,15}:\/\/)([^:\s/@]{1,64}):([^@\s/]{1,128})@/gi;
+  const EMAIL_RE   = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+  const CARD_RE    = /\b(?:\d[ -]?){12,18}\d\b/g;
+  const IP_RE      = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
+  const PHONE_RE   = /\+?\d[\d .()/-]{6,}\d/g;
+  const ENTROPY_RE = /\b[A-Za-z0-9+/=_-]{24,}\b/g;
+
+  // ---- key = value secrets ---------------------------------------------------
+  const KV_KEY_SRC = String.raw`[A-Za-z0-9_.\-]*?(?:api[_-]?key|apikey|secret(?:[_-]?key)?|access[_-]?key|client[_-]?secret|token|passw(?:or)?d|passwd|pwd|passphrase|private[_-]?key|credentials?|creds?|authorization|auth[_-]?token)[A-Za-z0-9_.\-]*`;
+  const KV_QUOTED_RE = new RegExp('(' + KV_KEY_SRC + ')([\'"]?\\s*[:=]\\s*)(["\'])([^"\']{3,}?)\\3', 'gi');
+  const KV_PLAIN_RE  = new RegExp('(' + KV_KEY_SRC + ')([\'"]?\\s*[:=]\\s*[\'"]?)([^\\s\'",;\\]\\[{}()<>]{3,})', 'gi');
+
+  const BENIGN_RE = /^(?:true|false|null|none|nil|undefined|yes|no|on|off|x+|\*+|-+|\.{2,}|todo|tbd|changeme|change-?me|example|sample|test|dummy|placeholder|redacted|hidden|bearer|basic|your[_-].*|here)$/i;
+  const PLACEHOLDER_RE = /\[[A-Z][A-Z0-9_]*_\d+\]/;
+
+  function benignValue(v) {
+    if (v.length < 4) return true;
+    if (BENIGN_RE.test(v)) return true;
+    if (PLACEHOLDER_RE.test(v)) return true; // already-redacted output: stay idempotent
+    if (/^(?:<[^>]*>|\$\{[^}]*\}|\$\([^)]*\)|\{\{[^}]*\}\}|%[A-Za-z_]+%)$/.test(v)) return true;
+    if (/^(?:process\.env\.|os\.environ|getenv\(|env\()/i.test(v)) return true;
+    return false;
+  }
+
+  function kindForKey(k) {
+    k = k.toLowerCase();
+    if (k.indexOf('pass') !== -1 || k.indexOf('pwd') !== -1) return 'PASSWORD';
+    if (k.indexOf('api') !== -1) return 'API_KEY';
+    if (k.indexOf('token') !== -1 || k.indexOf('auth') !== -1) return 'TOKEN';
+    if (k.indexOf('private') !== -1) return 'PRIVATE_KEY';
+    if (k.indexOf('secret') !== -1) return 'SECRET';
+    if (k.indexOf('cred') !== -1) return 'CREDENTIALS';
+    if (k.indexOf('access') !== -1) return 'API_KEY';
+    return 'SECRET';
+  }
+
+  function findKV(text) {
+    const out = [], seen = [];
+    const seenHit = (s, e) => seen.some(a => s < a.e && a.s < e);
+    let m;
+    KV_QUOTED_RE.lastIndex = 0;
+    while ((m = KV_QUOTED_RE.exec(text))) {
+      const ss = m.index + m[1].length + m[2].length + 1; // +1 skips the opening quote
+      const se = ss + m[4].length;
+      seen.push({ s: ss, e: se });
+      if (benignValue(m[4])) continue;
+      out.push({ kind: kindForKey(m[1]), category: 'kv', secretStart: ss, secretEnd: se, secret: m[4] });
+    }
+    KV_PLAIN_RE.lastIndex = 0;
+    while ((m = KV_PLAIN_RE.exec(text))) {
+      const ss = m.index + m[1].length + m[2].length;
+      const se = ss + m[3].length;
+      if (seenHit(ss, se)) continue;
+      seen.push({ s: ss, e: se });
+      if (benignValue(m[3])) continue;
+      out.push({ kind: kindForKey(m[1]), category: 'kv', secretStart: ss, secretEnd: se, secret: m[3] });
+    }
+    return out;
+  }
+
+  function findCards(text) {
+    const out = [];
+    CARD_RE.lastIndex = 0;
+    let m;
+    while ((m = CARD_RE.exec(text))) {
+      const digits = m[0].replace(/\D/g, '');
+      if (digits.length < 13 || digits.length > 19) continue;
+      if (!luhn(digits)) continue;
+      out.push({ kind: 'CARD_NUMBER', category: 'card', secretStart: m.index, secretEnd: m.index + m[0].length, secret: m[0] });
+    }
+    return out;
+  }
+
+  function findIPs(text) {
+    const out = [];
+    IP_RE.lastIndex = 0;
+    let m;
+    while ((m = IP_RE.exec(text))) {
+      const parts = m[0].split('.').map(Number);
+      if (parts.some(p => p > 255)) continue;
+      if (parts[0] === 127) continue;       // loopback is harmless
+      if (m[0] === '0.0.0.0') continue;
+      out.push({ kind: 'IP_ADDRESS', category: 'ip', secretStart: m.index, secretEnd: m.index + m[0].length, secret: m[0] });
+    }
+    return out;
+  }
+
+  function findPhones(text) {
+    const out = [];
+    PHONE_RE.lastIndex = 0;
+    let m;
+    while ((m = PHONE_RE.exec(text))) {
+      const s = m[0];
+      const digits = s.replace(/\D/g, '');
+      if (digits.length < 7 || digits.length > 15) continue;
+      if (!/[+ .()/-]/.test(s)) continue;                        // bare digit runs are IDs, not phones
+      if (/^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}$/.test(s)) continue; // dates
+      if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(s)) continue;        // times
+      out.push({ kind: 'PHONE_NUMBER', category: 'phone', secretStart: m.index, secretEnd: m.index + s.length, secret: s });
+    }
+    return out;
+  }
+
+  function findEntropy(text) {
+    const out = [];
+    ENTROPY_RE.lastIndex = 0;
+    let m;
+    while ((m = ENTROPY_RE.exec(text))) {
+      const s = m[0];
+      if (!/\d/.test(s) || !/[a-zA-Z]/.test(s)) continue;
+      if (shannon(s) < 4.3) continue;
+      out.push({ kind: 'POSSIBLE_SECRET', category: 'entropy', secretStart: m.index, secretEnd: m.index + s.length, secret: s });
+    }
+    return out;
+  }
+
+  function findCustom(text, customs) {
+    const out = [];
+    const items = Array.from(new Set(customs.map(s => s.trim()).filter(s => s.length >= 3)))
+      .sort((a, b) => b.length - a.length);
+    for (const c of items) {
+      const re = new RegExp(c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
+      let m;
+      while ((m = re.exec(text))) {
+        out.push({ kind: 'CUSTOM', category: 'custom', secretStart: m.index, secretEnd: m.index + m[0].length, secret: m[0] });
+      }
+    }
+    return out;
+  }
+
+  // Detectors run in priority order; first match wins on overlap.
+  function detect(text, opts) {
+    opts = opts || {};
+    const enabled = Object.assign({}, CATEGORY_DEFAULTS, opts.enabled || {});
+    const accepted = [];
+    const conflicts = (s, e) => accepted.some(a => s < a.secretEnd && a.secretStart < e);
+    const add = m => { if (!conflicts(m.secretStart, m.secretEnd)) accepted.push(m); };
+    let m;
+
+    if (opts.custom && opts.custom.length) findCustom(text, opts.custom).forEach(add);
+
+    if (enabled.pem) {
+      PEM_RE.lastIndex = 0;
+      while ((m = PEM_RE.exec(text))) add({ kind: 'PRIVATE_KEY', category: 'pem', secretStart: m.index, secretEnd: m.index + m[0].length, secret: m[0] });
+    }
+    if (enabled.tokens) {
+      for (const p of TOKEN_PATTERNS) {
+        p.re.lastIndex = 0;
+        while ((m = p.re.exec(text))) {
+          let ss = m.index, se = m.index + m[0].length;
+          if (p.group) { ss = m.index + m[0].indexOf(m[p.group]); se = ss + m[p.group].length; }
+          add({ kind: p.kind, category: 'tokens', secretStart: ss, secretEnd: se, secret: text.slice(ss, se) });
+        }
+      }
+    }
+    if (enabled.urlcreds) {
+      URLCRED_RE.lastIndex = 0;
+      while ((m = URLCRED_RE.exec(text))) {
+        const ss = m.index + m[1].length;
+        const se = ss + m[2].length + 1 + m[3].length;
+        add({ kind: 'CREDENTIALS', category: 'urlcreds', secretStart: ss, secretEnd: se, secret: text.slice(ss, se) });
+      }
+    }
+    if (enabled.kv) findKV(text).forEach(add);
+    if (enabled.card) findCards(text).forEach(add);
+    if (enabled.email) {
+      EMAIL_RE.lastIndex = 0;
+      while ((m = EMAIL_RE.exec(text))) add({ kind: 'EMAIL', category: 'email', secretStart: m.index, secretEnd: m.index + m[0].length, secret: m[0] });
+    }
+    if (enabled.ip) findIPs(text).forEach(add);
+    if (enabled.phone) findPhones(text).forEach(add);
+    if (enabled.entropy) findEntropy(text).forEach(add);
+
+    accepted.sort((a, b) => a.secretStart - b.secretStart || b.secretEnd - a.secretEnd);
+    return accepted;
+  }
+
+  function redact(text, opts) {
+    opts = opts || {};
+    const excluded = opts.excluded || new Set();
+    const dets = detect(text, opts);
+    const counters = {}, bySecret = new Map();
+    for (const d of dets) {
+      const k = JSON.stringify([d.kind, d.secret]);
+      if (bySecret.has(k)) { d.placeholder = bySecret.get(k).placeholder; }
+      else {
+        counters[d.kind] = (counters[d.kind] || 0) + 1;
+        d.placeholder = '[' + d.kind + '_' + counters[d.kind] + ']';
+        bySecret.set(k, { placeholder: d.placeholder, kind: d.kind, secret: d.secret });
+      }
+    }
+    const mapping = Array.from(bySecret.values());
+    let out = text;
+    const active = dets.filter(d => !excluded.has(d.placeholder)).sort((a, b) => b.secretStart - a.secretStart);
+    for (const d of active) out = out.slice(0, d.secretStart) + d.placeholder + out.slice(d.secretEnd);
+    return { text: out, detections: dets, mapping };
+  }
+
+  function restore(text, mapping) {
+    let out = text;
+    const sorted = (mapping || []).slice().sort((a, b) => b.placeholder.length - a.placeholder.length);
+    for (const e of sorted) out = out.split(e.placeholder).join(e.secret);
+    return out;
+  }
+
+  return { detect, redact, restore, shannon, CATEGORY_DEFAULTS };
+})();
+</script>
+
+<script id="redactor-i18n">
+const REDACTOR_I18N = {
+  en: {
+    docTitle: "prompt-redactor — scrub secrets before pasting into an LLM",
+    tagline: "Paste a prompt, scrub the secrets, send it to any LLM — then rehydrate the reply.",
+    privacy: "100% local · no network · no tracking",
+    tabSanitize: "Sanitize",
+    tabRestore: "Restore a reply",
+    settings: "Detection settings",
+    customLabel: "Custom strings to redact",
+    customHint: "(one per line, exact match, min 3 chars — e.g. internal project names, hostnames)",
+    customPh: "Project Nightshade\nacme-corp.internal",
+    yourPrompt: "Your prompt",
+    inputPh: "Paste the prompt you were about to send to an LLM…",
+    loadSample: "Load sample",
+    clear: "Clear",
+    sanitized: "Sanitized — safe to paste",
+    copySan: "Copy sanitized text",
+    copied: "Copied!",
+    outputEmpty: "Sanitized text appears here — redactions shown as chips.",
+    statsNone: "Nothing sensitive detected.",
+    stats: (n, parts) => "Redacted " + n + (n === 1 ? " item — " : " items — ") + parts,
+    noteSan: "Uncheck an item to keep it in the output. Click a masked value to reveal it. Everything runs locally in your browser — the placeholder mapping is kept only in this tab's memory.",
+    llmReply: "LLM reply",
+    restorePh: "Paste the model's answer — it should contain placeholders like [EMAIL_1]…",
+    restored: "Restored — your secrets back in place",
+    copyRestored: "Copy restored text",
+    restoreEmpty: "Paste the LLM's reply here — placeholders like [EMAIL_1] get swapped back to your real values.",
+    mappingNote: n => "Placeholder mapping held in this tab's memory: " + n + (n === 1 ? " entry" : " entries") + ". Closing the tab forgets it.",
+    revealTitle: "click to reveal / hide",
+    moreNote: n => "…and " + n + " more",
+    footerLine1: "Single-file tool — view source to audit. Inspired by simonw's tools.",
+    footerLine2: "Detection is heuristic and favors over-redaction; review the output before trusting it with truly sensitive material.",
+    cats: {
+      tokens:   ["API keys & tokens", "OpenAI, Anthropic, GitHub, AWS, Google, Slack, Stripe, npm, JWT, Bearer…"],
+      kv:       ["Secrets in key=value pairs", "password=… · api_key: \"…\" · AWS_SECRET_ACCESS_KEY=…"],
+      urlcreds: ["Credentials in URLs", "postgres://user:pass@host…"],
+      pem:      ["Private key blocks", "-----BEGIN … PRIVATE KEY-----"],
+      email:    ["Email addresses", ""],
+      card:     ["Credit card numbers", "Luhn-validated"],
+      ip:       ["IP addresses", "IPv4, except 127.x"],
+      entropy:  ["Possible secrets (entropy scan)", "unrecognized high-entropy strings — may over-match"],
+      phone:    ["Phone numbers", "may over-match — off by default"]
+    },
+    kinds: {
+      OPENAI_KEY: "OpenAI API key", ANTHROPIC_KEY: "Anthropic API key", GITHUB_TOKEN: "GitHub token",
+      GITLAB_TOKEN: "GitLab token", HUGGINGFACE_TOKEN: "Hugging Face token", AWS_ACCESS_KEY: "AWS access key ID",
+      GOOGLE_API_KEY: "Google API key", SLACK_TOKEN: "Slack token", STRIPE_KEY: "Stripe key",
+      SENDGRID_KEY: "SendGrid API key", NPM_TOKEN: "npm token", PYPI_TOKEN: "PyPI token",
+      TWILIO_KEY: "Twilio key", TELEGRAM_TOKEN: "Telegram bot token", JWT: "JWT", BEARER_TOKEN: "Bearer token",
+      PASSWORD: "Password", API_KEY: "API key", TOKEN: "Token", SECRET: "Secret", PRIVATE_KEY: "Private key",
+      CREDENTIALS: "URL credentials", EMAIL: "Email address", CARD_NUMBER: "Card number",
+      IP_ADDRESS: "IP address", PHONE_NUMBER: "Phone number", POSSIBLE_SECRET: "Possible secret (entropy)", CUSTOM: "Custom string"
+    }
+  },
+  zh: {
+    docTitle: "prompt-redactor — 粘贴给 LLM 之前先脱敏",
+    tagline: "粘贴 prompt，自动擦除敏感信息，放心发给任何 LLM —— 之后还能一键还原回复。",
+    privacy: "100% 本地运行 · 无网络请求 · 无追踪",
+    tabSanitize: "脱敏",
+    tabRestore: "还原回复",
+    settings: "检测设置",
+    customLabel: "自定义脱敏字符串",
+    customHint: "（每行一条，精确匹配，至少 3 个字符 —— 如内部项目名、主机名）",
+    customPh: "内部项目代号\nacme-corp.internal",
+    yourPrompt: "你的 prompt",
+    inputPh: "粘贴你原本打算发给 LLM 的 prompt…",
+    loadSample: "载入示例",
+    clear: "清空",
+    sanitized: "脱敏后 —— 可安全粘贴",
+    copySan: "复制脱敏文本",
+    copied: "已复制！",
+    outputEmpty: "脱敏后的文本显示在这里 —— 脱敏项会显示为深色标签块。",
+    statsNone: "未检测到敏感信息。",
+    stats: (n, parts) => "已脱敏 " + n + " 项 —— " + parts,
+    noteSan: "取消勾选可在输出中保留该项；点击掩码值可显示原文。所有处理均在浏览器本地完成 —— 占位符映射仅保存在当前标签页的内存中。",
+    llmReply: "LLM 回复",
+    restorePh: "粘贴模型的回复 —— 其中应包含 [EMAIL_1] 之类的占位符…",
+    restored: "还原后 —— 你的真实内容已回填",
+    copyRestored: "复制还原文本",
+    restoreEmpty: "把 LLM 的回复粘贴到这里 —— [EMAIL_1] 之类的占位符会被替换回你的真实值。",
+    mappingNote: n => "占位符映射保存在当前标签页内存中：" + n + " 条。关闭标签页即销毁。",
+    revealTitle: "点击显示 / 隐藏",
+    moreNote: n => "……以及另外 " + n + " 项",
+    footerLine1: "单文件工具 —— 查看源代码即可审计。灵感来自 simonw 的工具站。",
+    footerLine2: "检测基于启发式规则，宁可误报也不漏报；用于真正敏感的材料前，请先人工检查输出。",
+    cats: {
+      tokens:   ["API 密钥与令牌", "OpenAI、Anthropic、GitHub、AWS、Google、Slack、Stripe、npm、JWT、Bearer…"],
+      kv:       ["key=value 形式的机密", "password=… · api_key: \"…\" · AWS_SECRET_ACCESS_KEY=…"],
+      urlcreds: ["URL 中的凭据", "postgres://user:pass@host…"],
+      pem:      ["私钥块", "-----BEGIN … PRIVATE KEY-----"],
+      email:    ["电子邮箱地址", ""],
+      card:     ["信用卡号", "Luhn 校验"],
+      ip:       ["IP 地址", "IPv4，127.x 除外"],
+      entropy:  ["疑似机密（熵扫描）", "无法识别类型的高熵字符串 —— 可能误报"],
+      phone:    ["电话号码", "可能误报 —— 默认关闭"]
+    },
+    kinds: {
+      OPENAI_KEY: "OpenAI API 密钥", ANTHROPIC_KEY: "Anthropic API 密钥", GITHUB_TOKEN: "GitHub 令牌",
+      GITLAB_TOKEN: "GitLab 令牌", HUGGINGFACE_TOKEN: "Hugging Face 令牌", AWS_ACCESS_KEY: "AWS 访问密钥 ID",
+      GOOGLE_API_KEY: "Google API 密钥", SLACK_TOKEN: "Slack 令牌", STRIPE_KEY: "Stripe 密钥",
+      SENDGRID_KEY: "SendGrid API 密钥", NPM_TOKEN: "npm 令牌", PYPI_TOKEN: "PyPI 令牌",
+      TWILIO_KEY: "Twilio 密钥", TELEGRAM_TOKEN: "Telegram 机器人令牌", JWT: "JWT", BEARER_TOKEN: "Bearer 令牌",
+      PASSWORD: "密码", API_KEY: "API 密钥", TOKEN: "令牌", SECRET: "机密", PRIVATE_KEY: "私钥",
+      CREDENTIALS: "URL 凭据", EMAIL: "邮箱地址", CARD_NUMBER: "银行卡号",
+      IP_ADDRESS: "IP 地址", PHONE_NUMBER: "电话号码", POSSIBLE_SECRET: "疑似机密（熵）", CUSTOM: "自定义字符串"
+    }
+  }
+};
+</script>
+
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const DICT = REDACTOR_I18N;
+  const CATS = ['tokens', 'kv', 'urlcreds', 'pem', 'email', 'card', 'ip', 'entropy', 'phone'];
+
+  const SAMPLE = [
+    'Help me debug this Python script — it worked yesterday from 10.20.30.40 but now returns 401:',
+    '',
+    'import requests',
+    'from openai import OpenAI',
+    '',
+    'DB_URL = "postgres://admin:Sup3rSecret!@db.staging.internal:5432/app"',
+    'headers = {"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"}',
+    'client = OpenAI(api_key="sk-proj-9d8f7g6h5j4k3l2m1n0b9v8c7x6z5a4s3d2f1g0h")',
+    '',
+    'For S3 access I temporarily used:',
+    'AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE',
+    'AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    '',
+    'db password = "hunter2"',
+    '',
+    'If you need to reproduce, ask jane.doe@example.com or call her +1 (415) 555-0132.',
+    'The corporate card on the billing account is 4111 1111 1111 1111, exp 12/28.',
+    ''
+  ].join('\n');
+
+  // ---- locale ----------------------------------------------------------------
+  let lang = '';
+  try { lang = localStorage.getItem('pr-lang') || ''; } catch (e) {}
+  if (lang !== 'en' && lang !== 'zh') lang = (navigator.language || '').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en';
+
+  const T = () => DICT[lang] || DICT.en;
+  const t = k => { const v = T()[k]; return v != null ? v : DICT.en[k]; };
+  const kindLabel = k => (T().kinds[k] || DICT.en.kinds[k] || k.toLowerCase().replace(/_/g, ' '));
+
+  const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const mask = s => {
+    if (s.length <= 4) return s[0] + '…';
+    if (s.length <= 8) return s.slice(0, 2) + '…' + s.slice(-1);
+    return s.slice(0, 4) + '…' + s.slice(-2);
+  };
+
+  const inputEl = $('input'), outputEl = $('output'), statsEl = $('stats'), detsEl = $('detections');
+  const restoreIn = $('restore-input'), restoreOut = $('restore-output'), restoreNote = $('restore-note');
+  const catsEl = $('cats');
+
+  let enabled = {};
+  try { enabled = JSON.parse(localStorage.getItem('pr-enabled') || '{}') || {}; } catch (e) { enabled = {}; }
+  CATS.forEach(id => { if (typeof enabled[id] !== 'boolean') enabled[id] = RedactorCore.CATEGORY_DEFAULTS[id] !== false; });
+  let customText = '';
+  try { customText = localStorage.getItem('pr-custom') || ''; } catch (e) {}
+
+  const excluded = new Set(), revealed = new Set();
+  let last = { text: '', detections: [], mapping: [] };
+  let lastRestored = '';
+
+  const parseCustom = () => customText.split('\n').map(s => s.trim()).filter(s => s.length >= 3);
+
+  let timer = null;
+  const debounce = fn => { clearTimeout(timer); timer = setTimeout(fn, 120); };
+
+  function applyStatic() {
+    document.title = t('docTitle');
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.getAttribute('data-i18n')); });
+    document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.setAttribute('placeholder', t(el.getAttribute('data-i18n-ph'))); });
+    $('lang-en').classList.toggle('active', lang === 'en');
+    $('lang-zh').classList.toggle('active', lang === 'zh');
+  }
+
+  function buildCats() {
+    catsEl.innerHTML = CATS.map(id => {
+      const c = T().cats[id] || DICT.en.cats[id];
+      return '<label><input type="checkbox" data-cat="' + id + '"' + (enabled[id] ? ' checked' : '') + '>' +
+        '<span>' + esc(c[0]) + (c[1] ? '<span class="hint">' + esc(c[1]) + '</span>' : '') + '</span></label>';
+    }).join('');
+  }
+
+  function setLang(l) {
+    if (l !== 'en' && l !== 'zh') return;
+    lang = l;
+    try { localStorage.setItem('pr-lang', lang); } catch (e) {}
+    applyStatic();
+    buildCats();
+    process();
+    doRestore();
+  }
+
+  function process() {
+    last = RedactorCore.redact(inputEl.value, { enabled, custom: parseCustom(), excluded });
+    renderOutput();
+    renderStats();
+    renderDetections();
+    restoreNote.textContent = T().mappingNote(last.mapping.length);
+  }
+
+  function renderOutput() {
+    if (!inputEl.value) {
+      outputEl.innerHTML = '<span class="empty-hint">' + esc(t('outputEmpty')) + '</span>';
+      return;
+    }
+    let html = esc(last.text);
+    for (const d of last.detections) {
+      if (excluded.has(d.placeholder)) continue;
+      html = html.split(d.placeholder).join('<mark class="chip" title="' + esc(kindLabel(d.kind)) + '">' + esc(d.placeholder) + '</mark>');
+    }
+    outputEl.innerHTML = html;
+  }
+
+  function renderStats() {
+    if (!inputEl.value) { statsEl.textContent = ''; return; }
+    const active = last.detections.filter(d => !excluded.has(d.placeholder));
+    if (!active.length) { statsEl.textContent = t('statsNone'); return; }
+    const byKind = {};
+    for (const d of active) byKind[kindLabel(d.kind)] = (byKind[kindLabel(d.kind)] || 0) + 1;
+    const parts = Object.keys(byKind).map(k => byKind[k] + '× ' + k);
+    statsEl.textContent = T().stats(active.length, parts.join(' · '));
+  }
+
+  function renderDetections() {
+    if (!last.detections.length) { detsEl.innerHTML = ''; return; }
+    const cap = 200;
+    const rows = last.detections.slice(0, cap).map((d, i) => {
+      const off = excluded.has(d.placeholder);
+      let shown = revealed.has(d.placeholder) ? d.secret : mask(d.secret) + ' (' + d.secret.length + ' chars)';
+      if (shown.length > 120) shown = shown.slice(0, 120) + '…';
+      return '<div class="det' + (off ? ' excluded' : '') + '">' +
+        '<input type="checkbox" data-i="' + i + '"' + (off ? '' : ' checked') + '>' +
+        '<code class="ph">' + esc(d.placeholder) + '</code>' +
+        '<span class="kind">' + esc(kindLabel(d.kind)) + '</span>' +
+        '<span class="val" data-i="' + i + '" title="' + esc(t('revealTitle')) + '">' + esc(shown) + '</span>' +
+        '</div>';
+    });
+    if (last.detections.length > cap) rows.push('<div class="note">' + esc(T().moreNote(last.detections.length - cap)) + '</div>');
+    detsEl.innerHTML = rows.join('');
+  }
+
+  detsEl.addEventListener('change', e => {
+    const i = e.target.dataset && e.target.dataset.i;
+    if (i == null) return;
+    const d = last.detections[+i];
+    if (!d) return;
+    if (e.target.checked) excluded.delete(d.placeholder); else excluded.add(d.placeholder);
+    process();
+  });
+  detsEl.addEventListener('click', e => {
+    if (!e.target.classList.contains('val')) return;
+    const d = last.detections[+e.target.dataset.i];
+    if (!d) return;
+    if (revealed.has(d.placeholder)) revealed.delete(d.placeholder); else revealed.add(d.placeholder);
+    renderDetections();
+  });
+
+  catsEl.addEventListener('change', e => {
+    const id = e.target.dataset && e.target.dataset.cat;
+    if (!id) return;
+    enabled[id] = e.target.checked;
+    try { localStorage.setItem('pr-enabled', JSON.stringify(enabled)); } catch (err) {}
+    process();
+  });
+
+  const customEl = $('custom');
+  customEl.value = customText;
+  customEl.addEventListener('input', () => {
+    customText = customEl.value;
+    try { localStorage.setItem('pr-custom', customText); } catch (e) {}
+    debounce(process);
+  });
+
+  inputEl.addEventListener('input', () => debounce(process));
+
+  $('btn-sample').addEventListener('click', () => { inputEl.value = SAMPLE; process(); });
+  $('btn-clear').addEventListener('click', () => { inputEl.value = ''; excluded.clear(); revealed.clear(); process(); inputEl.focus(); });
+
+  function copyText(txt, btn) {
+    if (!txt) return;
+    const done = () => { const o = btn.textContent; btn.textContent = t('copied'); setTimeout(() => { btn.textContent = o; }, 1200); };
+    const fallback = () => {
+      const ta = document.createElement('textarea');
+      ta.value = txt; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) {}
+      document.body.removeChild(ta);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, fallback);
+    else fallback();
+  }
+  $('btn-copy').addEventListener('click', () => copyText(last.text, $('btn-copy')));
+  $('btn-copy-restore').addEventListener('click', () => copyText(lastRestored, $('btn-copy-restore')));
+
+  const tabSan = $('tab-sanitize'), tabRes = $('tab-restore');
+  const panelSan = $('panel-sanitize'), panelRes = $('panel-restore');
+  function showTab(which) {
+    tabSan.classList.toggle('active', which === 'sanitize');
+    tabRes.classList.toggle('active', which === 'restore');
+    panelSan.style.display = which === 'sanitize' ? '' : 'none';
+    panelRes.style.display = which === 'restore' ? '' : 'none';
+  }
+  tabSan.addEventListener('click', () => showTab('sanitize'));
+  tabRes.addEventListener('click', () => showTab('restore'));
+
+  $('lang-en').addEventListener('click', () => setLang('en'));
+  $('lang-zh').addEventListener('click', () => setLang('zh'));
+
+  function doRestore() {
+    const txt = restoreIn.value;
+    if (!txt) {
+      lastRestored = '';
+      restoreOut.innerHTML = '<span class="empty-hint">' + esc(t('restoreEmpty')) + '</span>';
+      return;
+    }
+    lastRestored = RedactorCore.restore(txt, last.mapping);
+    restoreOut.textContent = lastRestored;
+  }
+  restoreIn.addEventListener('input', () => debounce(doRestore));
+
+  applyStatic();
+  buildCats();
+  doRestore();
+  process();
+})();
+</script>
+</body>
+</html>
